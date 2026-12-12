@@ -65,7 +65,6 @@ Enregistrement A, alias, enregistrement Name Server
 
 
 
-
 ## TP 2 Zone deleguée
 
 
