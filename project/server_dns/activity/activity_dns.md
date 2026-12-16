@@ -9,21 +9,29 @@ https://doc.ubuntu-fr.org/bind9
 
 Il existe differentes utilisations de bind9 :
 
-- Serveur de cache
+#### Serveur de cache
 
-Dans cette configuration, BIND9 va effectuer les requêtes DNS et se rappeler de la réponse pour la prochaine requête
+Dans cette configuration, BIND9 va effectuer les requêtes DNS (en tant que recursif ou forwarder) et se rappeler de la réponse pour la prochaine requête
 
-- Serveur primaire
+#### Serveur recursif
+
+En tant que recursif, BIND9 interroger tour à tour les serveurs DNS nécessaires, à commencer par le Top Level Domaine, jusqu'à obtenir la réponse, et la transmettre à leur client.
+
+#### Serveur forwarder
+
+En tant que forwarder, le serveur DNS délègue la résolution du nom de domaine à un autre serveur DNS,qui lui est indiqué dans sa configuration.
+
+
+#### Serveur primaire
 
 Utilisé pour contenir les enregistrements officiel d'une zone.
 
-- Serveur secondaire
+#### Serveur secondaire
 
 Un serveur secondaire est utilisé en complément à un serveur primaire, en servant de copie à la ou les zones configurées sur le serveur primaire. Les serveurs secondaires sont recommandés sur des gros réseaux. Ceux-ci assurent la disponibilité de la zone DNS, même si le serveur primaire est hors ligne. 
 
-- Servuer recursif
 
-Les serveurs BIND9 peuvent être récursifs, c’est-à-dire interroger tour à tour les serveurs DNS nécessaires jusqu'à obtenir la réponse, et la transmettre à leur client. 
+
 
 
 ### Les differentes types d'enregistrement
@@ -53,7 +61,153 @@ Utilisé pour définir vers quel serveur de la zone un email à destination du d
 
 ## Application de quelques utilisation de bind9
 
-### Bind 9 : serveur cache
+- Installation de bind 9
+
+```bash
+sudo apt-get install bind9
+sudo apt-get install dnsutils 
+```
+
+- Les fichiers de conf de bind 9
+
+```bash
+lab@servera:~$ ls -rtl /etc/bind/
+total 48
+-rw-r--r-- 1 root root 1317 Aug 18  2025 zones.rfc1918
+-rw-r--r-- 1 root bind  846 Aug 18  2025 named.conf.options
+-rw-r--r-- 1 root bind  165 Aug 18  2025 named.conf.local
+-rw-r--r-- 1 root bind  498 Aug 18  2025 named.conf.default-zones
+-rw-r--r-- 1 root root  270 Aug 18  2025 db.local
+-rw-r--r-- 1 root root  353 Aug 18  2025 db.empty
+-rw-r--r-- 1 root root  237 Aug 18  2025 db.255
+-rw-r--r-- 1 root root  271 Aug 18  2025 db.127
+-rw-r--r-- 1 root bind  458 Aug 21  2025 named.conf
+-rw-r--r-- 1 root root  255 Aug 21  2025 db.0
+-rw-r--r-- 1 root root 2928 Oct 30 16:24 bind.keys
+-rw-r----- 1 bind bind  100 Dec 15 21:55 rndc.key
+lab@servera:~$ 
+```
+
+
+```bash
+
+```
+
+
+### Bind 9 : serveur recursif (résolution depuis les serveurs racine)
+
+- Modification de la conf `/etc/bind/named.conf.options`
+
+```text
+acl "clients_lab" {
+    127.0.0.0/8;
+    192.168.101.0/24;
+};
+
+options {
+    directory "/var/cache/bind";
+
+    // N'écouter que sur loopback et réseau du lab (pas sur le bridge)
+    listen-on { 127.0.0.1; 192.168.101.10; };
+    listen-on-v6 { none; };
+
+    // Récursion réservée aux clients du lab
+    recursion yes;
+    allow-query       { clients_lab; };
+    allow-recursion   { clients_lab; };
+    allow-query-cache { clients_lab; };
+
+    // Pas de forwarders : résolution depuis les serveurs racine
+    dnssec-validation auto;
+};
+```
+
+- Application
+
+``bash
+sudo systemctl restart named
+```
+
+- Test de la config
+
+``bash
+nslookup google.com servera
+dig @servera google.com +trace
+```
+
+- Commentaire
+
+
+
+
+
+
+### Bind 9 : serveur forwarder(transmission à un résolveur amont)
+
+
+- Modification de la conf `/etc/bind/named.conf.options`
+
+```text
+
+```
+
+- Application
+
+``bash
+
+```
+
+- Test de la config
+
+``bash
+
+```
+- Commentaire
+
+
+
+
+### Bind 9 : serveur cache (reglage du ttl)
+
+
+- Modification de la conf `/etc/bind/named.conf.options`
+
+```text
+acl "clients_lab" {
+    127.0.0.0/8;
+    192.168.101.0/24;
+};
+
+options {
+    directory "/var/cache/bind";
+
+    // N'écouter que sur loopback et réseau du lab (pas sur le bridge)
+    listen-on { 127.0.0.1; 192.168.101.10; };
+    listen-on-v6 { none; };
+
+    // Récursion réservée aux clients du lab
+    recursion yes;
+    allow-query       { clients_lab; };
+    allow-recursion   { clients_lab; };
+    allow-query-cache { clients_lab; };
+
+    // Pas de forwarders : résolution depuis les serveurs racine
+    dnssec-validation auto;
+};
+```
+
+- Application
+
+``bash
+
+```
+
+- Test de la config
+
+``bash
+
+```
+- Commentaire
 
 
 
@@ -63,9 +217,52 @@ Utilisé pour définir vers quel serveur de la zone un email à destination du d
 
 Enregistrement A, alias, enregistrement Name Server
 
+Résolution DNS inverse	Comprendre les zones inverses et les PTR
 
 
-## TP 2 Zone deleguée
+
+### TP 2 – Transfert de zone (DNS primaire et secondaire)
+
+C'est une notion fondamentale que tu n'abordes pas encore.
+
+Objectif
+
+Comprendre comment plusieurs serveurs DNS peuvent héberger une même zone et se synchroniser.
+
+Architecture
+
+```
+             Client
+                |
+          +-----+-----+
+          |           |
+        DNS 1       DNS 2
+       Primaire   Secondaire
+          |           |
+          +-----------+
+          domaine.com
+```
+
+
+Travail demandé
+
+    Configurer un serveur DNS primaire.
+    Configurer un serveur DNS secondaire.
+    Configurer le transfert de zone (AXFR).
+    Configurer les notifications DNS (NOTIFY).
+    Modifier un enregistrement sur le serveur primaire.
+    Vérifier la propagation de la modification sur le serveur secondaire.
+
+Notions abordées :
+
+    Primary / Secondary.
+    AXFR et IXFR.
+    NOTIFY.
+    Serial Number.
+    TSIG pour sécuriser les transferts.
+
+
+## TP 3 Zone deleguée
 
 
 - Architecture avec deux serveurs pour 2 domaines
@@ -78,9 +275,9 @@ Enregistrement A, alias, enregistrement Name Server
 
 
 
-### TP 3 : Domaine de recherche
+### TP 4 : Domaine de recherche
 
-mieux d'utiliser un dns simple à configurer ici.
+plus simple d'utiliser un dns simple à configurer ici.
 
 - architecture: deux servurs et un client
 - le client et chaque serveur sont dans deux reseaux distinct.
@@ -91,7 +288,8 @@ mieux d'utiliser un dns simple à configurer ici.
 - Tester 
 
 
-### TP 3 : Top level domaine
+
+### TP 5 : Top level domaine
 
 - acheter un domaine
 - creer une zone dans gcc
@@ -101,3 +299,4 @@ mieux d'utiliser un dns simple à configurer ici.
 - Repondre à la question suivante :
 Si une zone est créér par un sous domaine, qu'est-ce qui est enregistré dans le registre ? 
 -> simplement la zone du domaine de base ? c'est cette zone qui indiquera par delegation ou se trouve la zone du sous domaine  ?
+
