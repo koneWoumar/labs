@@ -2,7 +2,45 @@
 
 https://doc.ubuntu-fr.org/bind9 
 
+
 ##  About bind 9
+
+
+### Les differentes abstractions
+
+
+#### Domaine et zone
+
+Un domaine est une branche de l'arbre DNS (lab.lan et tout ce qui est en dessous).
+Une zone est la portion de cet arbre dont un serveur est responsable, décrite dans un fichier de zone.
+
+Les deux coïncident souvent, mais pas toujours. Si vous déléguez dev.lab.lan à un autre serveur (par un enregistrement NS), dev.lab.lan devient une zone séparée : le domaine lab.lan contient toujours dev.lab.lan, mais la zone lab.lan ne le contient plus.
+
+
+#### Serveur faisant autorité
+
+Il répond avec le drapeau aa (authoritative answer), à partir de ses propres fichiers, sans interroger personne. Une zone a un serveur primaire (qui détient le fichier) et, en production, au moins un secondaire (qui copie la zone par transfert AXFR/IXFR et la numéro de série serial sert à détecter les changements). Pour ce TP, un primaire suffit.
+
+
+#### Résolution inverse et direct
+
+La résolution directe donne nom → IP. La résolution inverse donne IP → nom, utile pour les journaux, ssh, traceroute, la messagerie, etc.
+
+
+#### Le fichier de zone
+
+| Enregistrement | Rôle |
+|---|---|
+| **SOA** | Début de zone : serveur principal, contact, numéro de série (serial), durées (refresh, retry, expire, TTL négatif). |
+| **NS** | Serveurs faisant autorité pour la zone. |
+| **A / AAAA** | Associe un nom de domaine à une adresse IPv4 (A) ou IPv6 (AAAA). |
+| **CNAME** | Alias : un nom de domaine pointe vers un autre nom. |
+| **PTR** | Associe une adresse IP à un nom de domaine (résolution inverse). |
+| **MX** | Définit les serveurs de messagerie chargés de recevoir les e-mails du domaine. |
+| **TXT** | Contient des informations textuelles libres, notamment utilisées pour SPF, DKIM et la vérification de domaine. |
+
+
+
 
 ### Les differentes utilisations
 
@@ -88,10 +126,13 @@ total 48
 lab@servera:~$ 
 ```
 
+- Les fichiers utiles et leurs roles :
 
-```bash
+/etc/bind/named.conf : fichier principal de configuration. Il inclut les autres fichiers de configuration de BIND9.
 
-```
+/etc/bind/named.conf.local : permet de déclarer les zones DNS que le serveur doit héberger (zones directes, inverses, primaires, secondaires, etc.).
+
+/etc/bind/named.conf.options : permet de définir les options générales du serveur DNS (options de sécurité, récursion, redirecteurs DNS (forwarders), interfaces d'écoute, etc.).
 
 
 ### Bind 9 : serveur recursif (résolution depuis les serveurs racine)
@@ -123,51 +164,39 @@ options {
 ```
 
 - Application
-
-``bash
+```bash
 sudo systemctl restart named
 ```
 
 - Test de la config
-
-``bash
+```bash
 nslookup google.com servera
 dig @servera google.com +trace
 ```
 
-- Commentaire
+- Query les serveurs dns racines
+```bash
+# demander la liste des serveurs racine
+dig @192.168.101.10 . NS +short
+nslookup -type=ns . 192.168.101.10
+```
 
+- Query les serveurs dns d'un TLP
+```bash
+# demander la liste des serveurs du TLP com
+# Ces serveurs sont necessairement recursifs ?
+dig @192.168.101.10 com NS +short
+nslookup -type=ns com 192.168.101.10
+```
 
-
-
+- Query les serveurs dns qui font authorités pour une zone
+```bash
+dig @192.168.101.10 wapday.com NS +short
+nslookup -type=ns wapday.com 192.168.101.10
+```
 
 
 ### Bind 9 : serveur forwarder(transmission à un résolveur amont)
-
-
-- Modification de la conf `/etc/bind/named.conf.options`
-
-```text
-
-```
-
-- Application
-
-``bash
-
-```
-
-- Test de la config
-
-``bash
-
-```
-- Commentaire
-
-
-
-
-### Bind 9 : serveur cache (reglage du ttl)
 
 
 - Modification de la conf `/etc/bind/named.conf.options`
@@ -191,45 +220,187 @@ options {
     allow-recursion   { clients_lab; };
     allow-query-cache { clients_lab; };
 
-    // Pas de forwarders : résolution depuis les serveurs racine
+    // Configuration du forwarding : résolution delegué à un serveur dns
+
+    // forward only; : il ne s'adresse qu'aux forwarders. Si ceux-ci sont injoignables, la requête échoue (SERVFAIL).
+    // forward first; : il essaie d'abord les forwarders, puis retombe sur la résolution récursive en cas d'échec
+
+    forwarders {
+        1.1.1.1;
+        9.9.9.9;
+        //192.168.1.1
+    };
+    forward only;
+
+    // Activation de la verification de l'authenticité des resultats
     dnssec-validation auto;
 };
 ```
 
 - Application
-
-``bash
-
+```bash
+sudo systemctl restart named
 ```
 
 - Test de la config
-
-``bash
-
+```bash
+nslookup google.com servera
+dig @servera google.com +trace
 ```
-- Commentaire
+
+- Query les serveurs dns racines
+```bash
+# demander la liste des serveurs racine
+dig @192.168.101.10 . NS +short
+nslookup -type=ns . 192.168.101.10
+```
+
+- Query les serveurs dns d'un TLP
+```bash
+# demander la liste des serveurs du TLP com
+# Ces serveurs sont necessairement recursifs ?
+dig @192.168.101.10 com NS +short
+nslookup -type=ns com 192.168.101.10
+```
+
+- Query les serveurs dns qui font authorités pour une zone
+```bash
+dig @192.168.101.10 wapday.com NS +short
+nslookup -type=ns wapday.com 192.168.101.10
+```
 
 
+
+### Bind 9 : serveur cache (reglage du ttl)
+
+
+----
 
 
 ### Bind 9 : serveur autoritatif
 
 
-Enregistrement A, alias, enregistrement Name Server
+#### Mise en place d'une zone directe
 
-Résolution DNS inverse	Comprendre les zones inverses et les PTR
+1. Déclarer la zone, dans /etc/bind/named.conf.local :
+
+```conf
+zone "lab.lan" {
+    type primary;
+    file "/etc/bind/zones/db.lab.lan";
+    allow-transfer { none; };
+};
+```
+
+2. Créer le fichier de zone
+
+```bash
+sudo mkdir -p /etc/bind/zones
+sudo nano /etc/bind/zones/db.lab.lan
+```
+
+- Contenu
+
+```text
+$TTL 1h
+@       IN  SOA servera.lab.lan. admin.lab.lan. (
+                2026121801  ; serial
+                1h          ; refresh
+                15m         ; retry
+                1w          ; expire
+                1h )        ; TTL négatif
+
+        IN  NS  servera.lab.lan.
+
+servera IN  A   192.168.101.10
+client1 IN  A   192.168.101.21
+client2 IN  A   192.168.101.22
+```
+
+3. Vérifier et charger
+
+```bash
+sudo chown -R root:bind /etc/bind/zones
+sudo named-checkzone labo.ce /etc/bind/zones/db.lab.lan
+sudo named-checkconf
+sudo rndc reload
+```
+
+3. Tester
+
+```bash
+nslookup google.com servera
+dig @servera google.com +trace
+```
+
+
+#### Mise en place d'une zone inverse
+
+Pour le réseau 192.168.101.0/24, la zone s'appelle 101.168.192.in-addr.arpa : les trois octets du réseau, écrits à l'envers. Dans cette zone, le dernier octet de l'hôte devient le nom de l'enregistrement : 10 désigne 192.168.101.10.
+
+1. Déclarer la zone inverse, dans `/etc/bind/named.conf.local` :
+
+```conf
+zone "101.168.192.in-addr.arpa" {
+    type primary;
+    file "/etc/bind/zones/db.192.168.101";
+    allow-transfer { none; };
+};
+```
+
+2. Créer le fichier de zone inverse
+
+```bash
+vim /etc/bind/zones/db.192.168.101
+```
+
+- Contenu
+
+```text
+$TTL 1h
+@       IN  SOA servera.lab.lan. admin.lab.lan. (
+                2026121901  ; serial
+                1h          ; refresh
+                15m         ; retry
+                1w          ; expire
+                1h )        ; TTL négatif
+
+        IN  NS  servera.lab.lan.
+
+10      IN  PTR servera.lab.lan.
+21      IN  PTR client1.lab.lan.
+22      IN  PTR client2.lab.lan.
+```
+
+3. Vérifier et charger
+
+```bash
+sudo chown root:bind /etc/bind/zones/db.192.168.101
+sudo named-checkzone 101.168.192.in-addr.arpa /etc/bind/zones/db.192.168.101
+sudo named-checkconf
+sudo rndc reload
+```
+
+3. Tester
+
+```bash
+dig @servera -x 192.168.101.21  | grep -E "flags|status|PTR"
+dig @servera -x 192.168.101.21 +short
+dig @servera -x 192.168.101.21  | grep -E "flags|status"
+```
+
+
+
+#### Mise en place d'un Alias CNAME
+
 
 
 
 ### TP 2 – Transfert de zone (DNS primaire et secondaire)
 
-C'est une notion fondamentale que tu n'abordes pas encore.
 
-Objectif
+#### 1 - Architecture
 
-Comprendre comment plusieurs serveurs DNS peuvent héberger une même zone et se synchroniser.
-
-Architecture
 
 ```
              Client
@@ -243,23 +414,189 @@ Architecture
           domaine.com
 ```
 
+Le transfert de zone permet à deux serveurs DNS d'héberger la même zone. Les enregistrements sont déclarés uniquement dans le fichier de zone du serveur primaire, qui fait référence. Le serveur secondaire en obtient une copie grâce au mécanisme de transfert de zone (AXFR pour une copie complète, IXFR pour les seules différences), effectué en TCP sur le port 53.
 
-Travail demandé
+À chaque modification, l'administrateur incrémente le numéro de série du SOA. Le primaire envoie alors une notification (NOTIFY) au secondaire, qui compare les serials et récupère la zone si celui du primaire est plus élevé. Sans notification, le secondaire interroge lui-même le primaire à intervalles réguliers (refresh).
 
-    Configurer un serveur DNS primaire.
-    Configurer un serveur DNS secondaire.
-    Configurer le transfert de zone (AXFR).
-    Configurer les notifications DNS (NOTIFY).
-    Modifier un enregistrement sur le serveur primaire.
-    Vérifier la propagation de la modification sur le serveur secondaire.
+Le secondaire est essentiel pour la disponibilité : si le primaire tombe en panne, il continue de répondre aux clients. Il répartit aussi la charge, et l'administration reste simple, puisque la zone ne se modifie qu'à un seul endroit.
 
-Notions abordées :
 
-    Primary / Secondary.
-    AXFR et IXFR.
-    NOTIFY.
-    Serial Number.
-    TSIG pour sécuriser les transferts.
+#### 2 - Configuration du serveur primaire
+
+
+1. Déclarer la zone dans `/etc/bind/named.conf.local` :
+
+```conf
+zone "lab.lan" {
+    type primary;
+    file "/etc/bind/zones/db.lab.lan";
+    notify yes;
+    also-notify    { 192.168.101.11; };
+    allow-transfer { 192.168.101.11; };
+};
+```
+
+2. Créer le fichier de zone
+
+```bash
+vim /etc/bind/zones/db.lab.lan
+```
+
+- Contenu
+
+```text
+$TTL 1h
+@       IN  SOA servera.lab.lan. admin.lab.lan. (
+                2026121901  ; serial
+                1h          ; refresh
+                15m         ; retry
+                1w          ; expire
+                1h )        ; TTL négatif
+
+        IN  NS  servera.lab.lan.
+        IN  NS  serverb.lab.lan.
+
+servera IN  A   192.168.101.10
+serverb IN  A   192.168.101.11
+client1 IN  A   192.168.101.21
+client2 IN  A   192.168.101.22
+```
+
+3. Vérifier et charger
+
+```bash
+sudo named-checkzone lab.lan /etc/bind/zones/db.lab.lan
+sudo named-checkconf
+sudo rndc reload
+dig @127.0.0.1 lab.lan NS +short
+```
+
+
+3. Tester de la config
+
+```bash
+dig @192.168.101.10 lab.lan NS +short
+
+# doit renvoyer la liste des serveur hebergeant la zone lab.lan
+# ici servera et serverb
+```
+
+
+#### 2 - Configuration du serveur secondaire
+
+Installation des package necessaires:
+
+```bash
+sudo apt install bind9 bind9-utils dnsutils
+```
+
+
+1. Configuration des options de base dans `/etc/bind/named.conf.options` :
+
+```conf
+options {
+    directory "/var/cache/bind";
+    listen-on { 127.0.0.1; 192.168.101.11; };
+    listen-on-v6 { none; };
+    recursion no;
+    allow-query { 127.0.0.1; 192.168.101.0/24; };
+};
+```
+
+2. Configuration de la zone
+
+```conf
+zone "lab.lan" {
+    type secondary;
+    file "/var/cache/bind/db.lab.lan";
+    masterfile-format text;
+    primaries { 192.168.101.10; };
+    allow-notify { 192.168.101.10; };
+    allow-transfer { none; };
+};
+```
+
+3. Charger les configurations
+
+```bash
+sudo named-checkzone lab.lan /etc/bind/zones/db.lab.lan
+sudo named-checkconf
+sudo rndc reload
+dig @127.0.0.1 lab.lan NS +short
+```
+
+
+
+#### 3 - Test de la configuration
+
+1. Vérifier la synchronisation initiale
+
+Sur le serverb :
+
+```bash
+sudo journalctl -u named --no-pager | grep -i "lab.lan" | tail -n 10
+ls -l /var/cache/bind/db.lab.lan
+```
+
+2. Test et comparaison des resultats des deux serveurs
+
+```bash
+dig @192.168.101.10 lab.lan SOA +short
+dig @192.168.101.11 lab.lan SOA +short
+dig @192.168.101.11 servera.lab.lan | grep -E "flags|status"
+```
+
+Attendus : le même serial (2026121901) sur les deux, et pour la dernière commande NOERROR avec aa. Le secondaire est lui aussi faisant autorité.
+
+3. Test de l'AXFR à la main (depuis serverb, qui est autorisé) :
+
+```bash
+dig @192.168.101.10 lab.lan AXFR
+```
+
+Il doit lister tous les enregistrements de la zone, du SOA au SOA. Refaites la même commande depuis une autre machine (par exemple un client) : elle doit échouer avec Transfer failed, ce qui prouve que allow-transfer fait son travail.
+C'est le mecanisme par lequel le serveur secondaire recupère les enregistrements de la zone du du serveur primaire.
+
+
+4. Test depuis le serveur client
+
+Ce test doit echouer :
+
+```bash
+dig @192.168.101.10 lab.lan AXFR
+```
+
+
+#### 4 Test de disponibilité
+
+- Configuration du client
+
+```bash
+dig @192.168.101.10 lab.lan AXFR
+```
+
+
+- Mise en HS du serveur primaire
+
+```bash
+dig @192.168.101.10 lab.lan AXFR
+```
+
+
+- Test sur le hostname du serveur secondaire
+
+```bash
+dig @192.168.101.10 lab.lan AXFR
+```
+
+- Test sur le hostname du serveur primaire
+
+```bash
+dig @192.168.101.10 lab.lan AXFR
+```
+
+
+
 
 
 ## TP 3 Zone deleguée
