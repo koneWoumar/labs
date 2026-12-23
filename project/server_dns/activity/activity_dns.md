@@ -596,19 +596,175 @@ dig @192.168.101.10 lab.lan AXFR
 ```
 
 
-
-
-
 ## TP 3 Zone deleguée
 
+Le principe de la délégation
 
-- Architecture avec deux serveurs pour 2 domaines
-- L'un configurer ayant une les enregistrement d'un domine (domaine.com)
-- L'autre ayant les enregistrements d'un sous-domaine (mysou.domaine.com)
-- mise en oeuvre de la notion de zone, zone delegué, 
+Un sous-domaine peut être traité de deux façons :
 
---> delegation de zone, enregistrement NS (Name Server)
---> Délégation du sous-domaine
+dans la même zone : ses enregistrements sont dans le fichier de lab.lan ;
+dans une zone déléguée : lab.lan ne contient plus qu'un panneau indicateur (un enregistrement NS) qui dit « pour tout ce qui finit par dev.lab.lan, adressez-vous à serverc ». C'est serverc qui détient la zone dev.lab.lan, avec son propre SOA, ses propres NS et ses propres enregistrements.
+
+Dans cette section, nous allons créer la zone dev.lab.lan et la deleguée.
+
+
+### Étape 1 : la zone dev.lab.lan sur serverc
+
+
+Installation des package necessaires:
+
+```bash
+sudo apt install bind9 bind9-utils dnsutils
+sudo mkdir -p /etc/bind/zones
+```
+
+
+1. Configuration des options de base dans `/etc/bind/named.conf.options` :
+
+```text
+options {
+    directory "/var/cache/bind";
+    listen-on { 127.0.0.1; 192.168.101.30; };
+    listen-on-v6 { none; };
+    recursion no;
+    allow-query { 127.0.0.1; 192.168.101.0/24; };
+};
+```
+
+2. Declaration de la zone
+
+```text
+zone "dev.lab.lan" {
+    type primary;
+    file "/etc/bind/zones/db.dev.lab.lan";
+    allow-transfer { none; };
+};
+```
+
+3. Création du fichier de zone
+
+
+```text
+$TTL 1h
+@       IN  SOA serverc.lab.lan. admin.lab.lan. (
+                2026122001  ; serial
+                1h          ; refresh
+                15m         ; retry
+                1w          ; expire
+                1h )        ; TTL négatif
+
+        IN  NS  serverc.lab.lan.
+
+web     IN  A   192.168.101.31
+db      IN  A   192.168.101.32
+```
+
+
+4. Charger les configurations
+
+```bash
+sudo chown -R root:bind /etc/bind/zones
+sudo named-checkzone dev.lab.lan /etc/bind/zones/db.dev.lab.lan
+sudo named-checkconf
+sudo systemctl restart named
+dig @192.168.101.12 web.dev.lab.lan | grep -E "flags|status|ANSWER SECTION" -A1
+```
+
+
+
+
+### Étape 2 : la délégation sur servera et serverc (primaire de lab.lan)
+
+
+1. Declaration de la zone deleguée dans `/etc/bind/zones/db.lab.lan` :
+
+Dans `/etc/bind/zones/db.lab.lan, augmentez le serial (il doit dépasser l'actuel, par exemple 2026122001) et ajoutez :
+
+
+```text
+; Délégation du sous-domaine dev.lab.lan
+
+dev     IN  NS  serverc.lab.lan.
+
+serverc IN  A   192.168.101.12
+```
+
+L'enregistrement A de serverc est nécessaire pour que serverc.lab.lan soit résolvable. N'ajoutez rien d'autre sous dev.
+
+2. Declaration de la zone deleguée dans `/etc/bind/named.conf.local` :
+
+
+Il y'a deux solutions possibles ici :
+
+- Ajouter une declaration pour la zone deleguée
+
+```text
+zone "dev.lab.lan" {
+    type forward;
+    forward only;
+    forwarders { 192.168.101.12; };
+};
+```
+
+- Mettre les bonnes configs dans les options :
+
+Garder `recursion yes`,
+Commenter toute la section `forwarders { 1.1.1.1; 9.9.9.9; };`
+Commenter l'intruction `forward only`
+
+
+3. Recharge de la configuration
+
+```bash
+sudo named-checkzone lab.lan /etc/bind/zones/db.lab.lan
+sudo named-checkconf
+sudo rndc reload
+```
+
+### Étape 3 : Configuration du serveur secondaire
+
+
+Aucune manipulation sur serverb : le NOTIFY et le transfert de zone mis en place au TP précédent lui apportent la délégation tout seuls.
+Il faudrait juste s'assurer d'augmenter le serial number pour que le mecanisme de Notify soit declenché pour transferer la configuration vers le serverb. 
+
+
+
+### Étape 3 : tests
+
+
+
+- Premier test 
+
+```bash
+# 1. La référence (le serveur n'est plus censé répondre lui-même)
+dig @192.168.101.10 web.dev.lab.lan +norecurse
+dig @192.168.101.20 web.dev.lab.lan +norecurse
+
+# 2. La résolution complète, comme un client
+dig @192.168.101.10 web.dev.lab.lan | grep -E "flags|status|ANSWER SECTION" -A1
+```
+
+- Deuxième Test
+
+Test verificant que la resolution de web.dev.lab.lan de viens pas d'un serveur authoritative.
+
+
+```bash
+# test direct sur le serverc
+# la rep doit etre authoritaire
+nslookup web.dev.lab.lan serverc
+
+# test direct sur le servera
+# la rep doit etre non authoritaire
+nslookup web.dev.lab.lan servera
+
+```
+
+A faire demaine : 
+
+completer les modifs sur le serveur b : les bonnes config des options, 
+completer les modifs sur le server c : zone inverse
+sauvegarder les configurations
 
 
 
